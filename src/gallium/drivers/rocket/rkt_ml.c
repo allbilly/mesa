@@ -291,12 +291,9 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
 
       const unsigned *dims = input_tensor->dims;
 
-      /* Cube dimensions use 13-bit size-minus-one fields. MUL can use
-       * the shorter spatial dimension as the DPU width.
-       */
+      /* Cube dimensions use 13-bit size-minus-one fields. */
       if (!dims[1] || dims[1] > 8192 || !dims[2] || dims[2] > 8192 ||
-          !dims[3] || dims[3] > 8192 ||
-          MIN2(dims[1], dims[2]) > RKT_MUL_MAX_WIDTH)
+          !dims[3] || dims[3] > 8192)
          return false;
 
       /* calc_raw_size() stores two bytes per padded element. */

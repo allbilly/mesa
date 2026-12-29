@@ -340,21 +340,34 @@ split_eltwise(struct rkt_ml_subgraph *subgraph,
 
    task.output_width = operation->output.width;
    task.output_height = operation->output.height;
-   /* MUL walks contiguous planes. Repartition long rows without moving
-    * data: widths 8191 and 8192 produced incorrect results on RK3588S.
-    */
-   if (operation->eltwise.type == RKT_ELTWISE_TYPE_MUL &&
-       task.output_width > RKT_MUL_MAX_WIDTH) {
-      task.output_width = operation->output.height;
-      task.output_height = operation->output.width;
-   }
    task.output_channels_real = operation->output.channels;
    task.output_channels =
       align(operation->output.channels, FEATURE_ATOMIC_SIZE);
    task.output_zero_point = operation->output.zero_point;
    task.output_scale = operation->output.scale;
+
+   /* Wide rows (8191 and 8192) give incorrect MUL results on RK3588S.
+    * Both inputs and the output have identical packed layouts, so walk
+    * contiguous groups of 16 channels, including any padding.
+    */
+   if (operation->eltwise.type == RKT_ELTWISE_TYPE_MUL &&
+       task.output_width > 4096) {
+      unsigned remaining = task.output_width * task.output_height *
+                           (task.output_channels / FEATURE_ATOMIC_SIZE);
+      task.output_channels = task.output_channels_real = FEATURE_ATOMIC_SIZE;
+      while (remaining) {
+         /* Bound each task to 16 MiB and emit a short last row separately. */
+         task.output_width = MIN2(remaining, 4096);
+         task.output_height = MIN2(remaining / task.output_width, 256);
+         task.output_surface_stride = task.output_width * task.output_height;
+         util_dynarray_append(&operation->tasks, task);
+         remaining -= task.output_surface_stride;
+         task.output_offset += task.output_surface_stride * FEATURE_ATOMIC_SIZE;
+      }
+      return;
+   }
    task.output_surface_stride =
-      calc_line_stride(task.output_width) * task.output_height /
+      calc_line_stride(operation->output.width) * task.output_height /
       FEATURE_ATOMIC_SIZE;
 
    util_dynarray_append(&operation->tasks, task);

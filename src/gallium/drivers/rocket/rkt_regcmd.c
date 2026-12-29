@@ -598,7 +598,7 @@ emit_eltwise(struct rkt_ml_subgraph *subgraph,
    emit_rdma_cube(regs, task->output_width, task->output_height,
                   task->output_channels);
    EMIT(REG_DPU_RDMA_RDMA_SRC_BASE_ADDR,
-        rkt_get_tensor(subgraph, input->index)->phys_addr);
+        rkt_get_tensor(subgraph, input->index)->phys_addr + task->output_offset);
    EMIT(REG_DPU_RDMA_RDMA_BRDMA_CFG, 0);
    EMIT(REG_DPU_RDMA_RDMA_BS_BASE_ADDR, 0);
    EMIT(REG_DPU_RDMA_RDMA_NRDMA_CFG, 0);
@@ -607,7 +607,7 @@ emit_eltwise(struct rkt_ml_subgraph *subgraph,
         DPU_RDMA_RDMA_ERDMA_CFG_ERDMA_DATA_MODE(1) |
            DPU_RDMA_RDMA_ERDMA_CFG_ERDMA_DATA_SIZE(1));
    EMIT(REG_DPU_RDMA_RDMA_EW_BASE_ADDR,
-        rkt_get_tensor(subgraph, input2->index)->phys_addr);
+        rkt_get_tensor(subgraph, input2->index)->phys_addr + task->output_offset);
    EMIT(REG_DPU_RDMA_RDMA_EW_SURF_STRIDE,
         DPU_RDMA_RDMA_EW_SURF_STRIDE_EW_SURF_STRIDE(
            task->output_surface_stride));

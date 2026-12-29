@@ -289,15 +289,26 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
       struct pipe_tensor *input2_tensor = operation->input_tensors[1];
       struct pipe_tensor *output_tensor = operation->output_tensors[0];
 
-      /* Teflon keeps the last four dimensions. The DPU processes
-       * one feature map, so require a single batch and matching shapes.
+      const unsigned *dims = input_tensor->dims;
+
+      /* Cube dimensions use 13-bit size-minus-one fields. Limit DPU
+       * width further: widths 8191 and 8192 gave bad results on RK3588S.
        */
+      if (!dims[1] || dims[1] > 4096 || !dims[2] || dims[2] > 8192 ||
+          !dims[3] || dims[3] > 8192)
+         return false;
+
+      /* calc_raw_size() stores two bytes per padded element. */
+      uint64_t pixels = (uint64_t)dims[1] * dims[2];
+      if (pixels * align(dims[3], FEATURE_ATOMIC_SIZE) * 2 > UINT32_MAX)
+         return false;
+
       supported = input_tensor->data == NULL &&
                   input2_tensor->data == NULL &&
                   input_tensor->rank <= 4 &&
                   input2_tensor->rank <= 4 &&
                   output_tensor->rank <= 4 &&
-                  input_tensor->dims[0] == 1 &&
+                  dims[0] == 1 &&
                   input_tensor->type_size == 1 &&
                   input2_tensor->type_size == 1 &&
                   output_tensor->type_size == 1 &&

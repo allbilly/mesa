@@ -289,7 +289,9 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
       struct pipe_tensor *input2_tensor = operation->input_tensors[1];
       struct pipe_tensor *output_tensor = operation->output_tensors[0];
 
-      /* Standalone DPU multiplication: same shape constraints as ADD. */
+      /* Standalone DPU multiplication: same shape constraints as ADD.
+       * First case only: unity requantization
+       * (scale_a * scale_b == scale_out) and equal shapes. */
       supported = input_tensor->data == NULL &&
                   input2_tensor->data == NULL &&
                   input_tensor->type_size == 1 &&
@@ -297,8 +299,15 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
                   output_tensor->type_size == 1 &&
                   !input_tensor->is_signed &&
                   !input2_tensor->is_signed &&
+                  tensor_quantization_supported(input_tensor) &&
+                  tensor_quantization_supported(input2_tensor) &&
+                  tensor_quantization_supported(output_tensor) &&
                   !memcmp(input_tensor->dims, input2_tensor->dims,
-                          sizeof(input_tensor->dims));
+                          sizeof(input_tensor->dims)) &&
+                  !memcmp(input_tensor->dims, output_tensor->dims,
+                          sizeof(input_tensor->dims)) &&
+                  input_tensor->scale * input2_tensor->scale ==
+                      output_tensor->scale;
       break;
    }
    case PIPE_ML_OPERATION_TYPE_POOLING: {

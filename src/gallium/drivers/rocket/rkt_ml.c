@@ -289,11 +289,15 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
       struct pipe_tensor *input2_tensor = operation->input_tensors[1];
       struct pipe_tensor *output_tensor = operation->output_tensors[0];
 
-      /* Standalone DPU multiplication: same shape constraints as ADD.
-       * First case only: unity requantization
-       * (scale_a * scale_b == scale_out) and equal shapes. */
+      /* Teflon keeps the last four dimensions. The DPU processes
+       * one feature map, so require a single batch and matching shapes.
+       */
       supported = input_tensor->data == NULL &&
                   input2_tensor->data == NULL &&
+                  input_tensor->rank <= 4 &&
+                  input2_tensor->rank <= 4 &&
+                  output_tensor->rank <= 4 &&
+                  input_tensor->dims[0] == 1 &&
                   input_tensor->type_size == 1 &&
                   input2_tensor->type_size == 1 &&
                   output_tensor->type_size == 1 &&

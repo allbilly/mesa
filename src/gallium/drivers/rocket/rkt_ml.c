@@ -299,6 +299,13 @@ rkt_ml_operation_supported(struct pipe_ml_device *pdevice,
                   output_tensor->type_size == 1 &&
                   !input_tensor->is_signed &&
                   !input2_tensor->is_signed &&
+                  !output_tensor->is_signed &&
+                  input_tensor->zero_point == 128 &&
+                  input2_tensor->zero_point == 128 &&
+                  output_tensor->zero_point == 128 &&
+                  input_tensor->scale > 0 &&
+                  input2_tensor->scale > 0 &&
+                  output_tensor->scale > 0 &&
                   tensor_quantization_supported(input_tensor) &&
                   tensor_quantization_supported(input2_tensor) &&
                   tensor_quantization_supported(output_tensor) &&

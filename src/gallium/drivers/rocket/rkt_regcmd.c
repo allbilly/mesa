@@ -528,33 +528,26 @@ emit_eltwise(struct rkt_ml_subgraph *subgraph,
    const struct rkt_feature_map *input = &operation->input;
    const struct rkt_feature_map *input2 = &operation->input2;
    const struct rkt_feature_map *output = &operation->output;
-   double max_scale = MAX2(input->scale, input2->scale);
-   unsigned bs_mul_scale, bs_mul_shift;
-   unsigned ew_cvt_scale, ew_cvt_shift;
-   unsigned out_cvt_scale, out_cvt_shift;
+   bool mul = operation->eltwise.type == RKT_ELTWISE_TYPE_MUL;
+   unsigned bs_mul_scale = 0, bs_mul_shift = 0;
+   unsigned ew_cvt_scale = 0, ew_cvt_shift = 0;
+   unsigned out_cvt_scale = 1, out_cvt_shift = 0;
 
-   /* Each input is brought to the larger of the two input scales and enters
-    * the adder multiplied by 2^14, and the output conversion takes the sum to the
-    * output scale.
+   /* Unity MUL uses the centered integers directly. Only ADD needs
+    * both operands aligned to a common scale with 14 fractional bits.
     */
-   scale_to_fixed_point(input->scale / max_scale, &bs_mul_scale,
-                        &bs_mul_shift);
-   scale_to_fixed_point(input2->scale / max_scale, &ew_cvt_scale,
-                        &ew_cvt_shift);
-   if (operation->eltwise.type == RKT_ELTWISE_TYPE_MUL) {
-      /* The product of the BS-aligned first operand (scale max_scale)
-       * and the raw second operand (scale input2->scale) has scale
-       * max_scale * input2->scale; requantize that to the output scale.
-       * EW_CVT is bypassed for MUL, so ew_cvt_* are unused. */
-      scale_to_fixed_point(max_scale * input2->scale / output->scale,
-                           &out_cvt_scale, &out_cvt_shift);
-   } else {
+   if (!mul) {
+      double max_scale = MAX2(input->scale, input2->scale);
+      scale_to_fixed_point(input->scale / max_scale, &bs_mul_scale,
+                           &bs_mul_shift);
+      scale_to_fixed_point(input2->scale / max_scale, &ew_cvt_scale,
+                           &ew_cvt_shift);
       scale_to_fixed_point(max_scale / output->scale, &out_cvt_scale,
                            &out_cvt_shift);
+      bs_mul_shift -= 14;
+      ew_cvt_shift -= 14;
+      out_cvt_shift += 14;
    }
-   bs_mul_shift -= 14;
-   ew_cvt_shift -= 14;
-   out_cvt_shift += 14;
 
    EMIT(REG_DPU_S_POINTER, DPU_S_POINTER_POINTER_PP_MODE(1) |
                               DPU_S_POINTER_EXECUTER_PP_EN(1) |
@@ -576,7 +569,8 @@ emit_eltwise(struct rkt_ml_subgraph *subgraph,
                  task->output_height, task->output_channels,
                  task->output_channels);
    EMIT(REG_DPU_BS_CFG,
-        DPU_BS_CFG_BS_ALU_ALGO(2) | DPU_BS_CFG_BS_RELU_BYPASS(1));
+        DPU_BS_CFG_BS_ALU_ALGO(2) | DPU_BS_CFG_BS_RELU_BYPASS(1) |
+           DPU_BS_CFG_BS_MUL_BYPASS(mul));
    EMIT(REG_DPU_BS_ALU_CFG, 0x80 - input->zero_point);
    EMIT(REG_DPU_BS_MUL_CFG,
         DPU_BS_MUL_CFG_BS_MUL_OPERAND(bs_mul_scale) |
@@ -587,29 +581,16 @@ emit_eltwise(struct rkt_ml_subgraph *subgraph,
    emit_wdma_size(regs, task->output_width, task->output_height,
                   task->output_channels);
    emit_bn_bypass(regs);
-   if (operation->eltwise.type == RKT_ELTWISE_TYPE_MUL) {
-      /* EW_OP_TYPE=1 selects multiplication; OP_CVT bypass means the
-       * second operand is used raw (see ~/rk3588 elementwise EW_CFG_MUL:
-       * _EW_BASE | (1 << 2) | (1 << 8)). */
-      EMIT(REG_DPU_EW_CFG,
-           DPU_EW_CFG_EW_CVT_TYPE(1) | DPU_EW_CFG_EW_DATA_MODE(1) |
-              DPU_EW_CFG_EDATA_SIZE(1) | DPU_EW_CFG_EW_OP_TYPE(1) |
-              DPU_EW_CFG_EW_OP_CVT_BYPASS(1) |
-              DPU_EW_CFG_EW_RELU_BYPASS(1) | DPU_EW_CFG_EW_LUT_BYPASS(1) |
-              DPU_EW_CFG_EW_OP_SRC(1));
-      EMIT(REG_DPU_EW_CVT_OFFSET_VALUE, 0x80 - input2->zero_point);
-      EMIT(REG_DPU_EW_CVT_SCALE_VALUE, 0);
-   } else {
-      EMIT(REG_DPU_EW_CFG,
-           DPU_EW_CFG_EW_CVT_TYPE(1) | DPU_EW_CFG_EW_DATA_MODE(1) |
-              DPU_EW_CFG_EDATA_SIZE(1) | DPU_EW_CFG_EW_ALU_ALGO(2) |
-              DPU_EW_CFG_EW_RELU_BYPASS(1) | DPU_EW_CFG_EW_LUT_BYPASS(1) |
-              DPU_EW_CFG_EW_OP_SRC(1));
-      EMIT(REG_DPU_EW_CVT_OFFSET_VALUE, 0x80 - input2->zero_point);
-      EMIT(REG_DPU_EW_CVT_SCALE_VALUE,
-           DPU_EW_CVT_SCALE_VALUE_EW_OP_CVT_SHIFT(ew_cvt_shift) |
-              DPU_EW_CVT_SCALE_VALUE_EW_OP_CVT_SCALE(ew_cvt_scale));
-   }
+   EMIT(REG_DPU_EW_CFG,
+        DPU_EW_CFG_EW_CVT_TYPE(1) | DPU_EW_CFG_EW_DATA_MODE(1) |
+           DPU_EW_CFG_EDATA_SIZE(1) | DPU_EW_CFG_EW_ALU_ALGO(mul ? 0 : 2) |
+           DPU_EW_CFG_EW_OP_TYPE(mul) | DPU_EW_CFG_EW_OP_CVT_BYPASS(mul) |
+           DPU_EW_CFG_EW_RELU_BYPASS(1) | DPU_EW_CFG_EW_LUT_BYPASS(1) |
+           DPU_EW_CFG_EW_OP_SRC(1));
+   EMIT(REG_DPU_EW_CVT_OFFSET_VALUE, 0x80 - input2->zero_point);
+   EMIT(REG_DPU_EW_CVT_SCALE_VALUE,
+        DPU_EW_CVT_SCALE_VALUE_EW_OP_CVT_SHIFT(ew_cvt_shift) |
+           DPU_EW_CVT_SCALE_VALUE_EW_OP_CVT_SCALE(ew_cvt_scale));
    EMIT(REG_DPU_EW_RELUX_CMP_VALUE, 0);
    emit_out_cvt(regs, output->zero_point - 0x80, out_cvt_scale,
                 out_cvt_shift);
